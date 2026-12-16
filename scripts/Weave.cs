@@ -1,0 +1,133 @@
+using System;
+using System.Linq;
+using Mono.Cecil;
+using Mono.Cecil.Cil;
+using static Mono.Cecil.Cil.OpCodes;
+
+// Rewrite only a fresh local copy of the exact supported game build.
+static class Weave
+{
+    static ModuleDefinition game;
+    static TypeDefinition driver;
+    static MethodDefinition Find(string owner, string name) =>
+        game.GetType(owner).Methods.Single(m => m.Name == name);
+
+    static TypeReference Import(TypeReference t) =>
+        t.Scope.Name == game.Assembly.Name.Name ? game.GetType(t.FullName) : game.ImportReference(t);
+
+    static MethodReference Hook(string name)
+    {
+        var source = driver.Methods.Single(m => m.Name == name && m.IsStatic && m.IsPublic);
+        var hook = new MethodReference(name, Import(source.ReturnType), game.ImportReference(driver));
+        foreach (var p in source.Parameters) hook.Parameters.Add(new ParameterDefinition(Import(p.ParameterType)));
+        return hook;
+    }
+
+    static void ReplaceBody(string owner, string name, string hook)
+    {
+        var method = Find(owner, name);
+        method.Body = new MethodBody(method);
+        var il = method.Body.GetILProcessor();
+        il.Emit(Call, Hook(hook));
+        il.Emit(Ret);
+    }
+
+    static int Swap(string owner, string method, string target, string hook, bool loadThis = false)
+    {
+        var body = Find(owner, method).Body;
+        var calls = body.Instructions.Where(i => (i.OpCode == Call || i.OpCode == Callvirt) &&
+            i.Operand is MethodReference m && m.DeclaringType.FullName + "::" + m.Name == target).ToArray();
+        if (calls.Length == 0) throw new InvalidOperationException(target);
+        foreach (var i in calls)
+        {
+            if (loadThis) body.GetILProcessor().InsertBefore(i, Instruction.Create(Ldarg_0));
+            i.OpCode = Call;
+            i.Operand = Hook(hook);
+        }
+        return calls.Length;
+    }
+
+    static void Guard(string owner, string name, string hook, params OpCode[] args)
+    {
+        var il = Find(owner,name).Body.GetILProcessor();
+        var start = il.Body.Instructions[0];
+        foreach (var arg in args) il.InsertBefore(start, Instruction.Create(arg));
+        il.InsertBefore(start, Instruction.Create(Call, Hook(hook)));
+        il.InsertBefore(start, Instruction.Create(Brfalse, start));
+        il.InsertBefore(start, Instruction.Create(Ret));
+    }
+
+    static void TrackEffects()
+    {
+        // The game selects one target using the gameplay camera. Preserve that decision
+        // across the two renders, including its fade, timing and visibility rules.
+        var m = Find("Sparkle", "ShowBestSparkle");
+        var il = m.Body.GetILProcessor();
+        var next = m.Body.Instructions.Single(i => i.OpCode == Stfld &&
+            i.Operand is FieldReference field && field.Name == "sparkleScreenPos").Next;
+        if (m.Body.Variables[3].VariableType.FullName != "Sparkle" ||
+            m.Body.Variables[5].VariableType.FullName != "UnityEngine.Vector3")
+            throw new InvalidOperationException("Unexpected marker selection locals");
+        il.InsertBefore(next, Instruction.Create(Ldarg_0));
+        il.InsertBefore(next, Instruction.Create(Ldloc_3));
+        il.InsertBefore(next, Instruction.Create(Ldloc, m.Body.Variables[5]));
+        il.InsertBefore(next, Instruction.Create(Call, Hook("RememberSparkle")));
+        Swap("Sky", "LateUpdate", "UnityEngine.Material::SetFloat", "RememberSky", true);
+    }
+
+    static void Main(string[] args)
+    {
+        if (args.Length != 5) throw new ArgumentException("Run the Obra Dinn VR launcher to stage the game.");
+        ShaderPatch.Build(args[3], args[4]);
+        using var resolver = new DefaultAssemblyResolver();
+        resolver.AddSearchDirectory(System.IO.Path.GetDirectoryName(args[0]));
+        resolver.AddSearchDirectory(System.IO.Path.GetDirectoryName(args[1]));
+        using var g = ModuleDefinition.ReadModule(args[0], new ReaderParameters { AssemblyResolver = resolver });
+        using var mod = ModuleDefinition.ReadModule(args[1]);
+        game = g;
+        driver = mod.GetType("DinnVR.Driver");
+        ReplaceBody("ScreenHelper", "Start", "ConfigureWindow");
+        ReplaceBody("ScreenHelper", "ApplyScreenResolution", "ConfigureWindow");
+        Swap("SaveData", "GetFilepath", "UnityEngine.Application::get_persistentDataPath", "SavePath");
+        ReplaceBody("Resolution", "get_bufferW", "BufferWidth");
+        ReplaceBody("Resolution", "get_bufferH", "BufferHeight");
+        Swap("Monitor", "OnPreRender", "OneBit::RenderForMonitor", "Draw", true);
+        Guard("Monitor","OnRenderImage","Mirror",Ldarg_0,Ldarg_2);
+        Swap("RenderLayer", "Render", "UnityEngine.Camera::Render", "DrawLayer");
+        Swap("RenderLayer", "GetViewProj", "UnityEngine.Matrix4x4::Perspective", "Perspective");
+        Swap("OneBit", "Render", "UnityEngine.Time::get_realtimeSinceStartup", "RealTime");
+        TrackEffects();
+        // Preserve menu and portrait style decisions. Only the two world passes override this getter.
+        var style = Find("OneBit", "get_defaultStyleId").Body.GetILProcessor();
+        var first = style.Body.Instructions[0];
+        style.InsertBefore(first, Instruction.Create(Call, Hook("InEye")));
+        style.InsertBefore(first, Instruction.Create(Brfalse, first));
+        style.InsertBefore(first, Instruction.Create(Ldc_I4_1)); // StyleId.Default, full eye resolution
+        style.InsertBefore(first, Instruction.Create(Ret));
+        Guard("MouseLook","Update","UseTrackedLook",Ldarg_0);
+        var bob = Find("HeadMotion","SetOffset").Body.GetILProcessor();
+        var entry = bob.Body.Instructions[0];
+        bob.InsertBefore(entry, Instruction.Create(Ldarg_1));
+        bob.InsertBefore(entry, Instruction.Create(Ldarg_2));
+        bob.InsertBefore(entry, Instruction.Create(Call, Hook("FilterBob")));
+        bob.InsertBefore(entry, Instruction.Create(Starg, bob.Body.Method.Parameters[1]));
+        Swap("HeadMotion", "LateUpdate", "Player::UpdateMainCameraFrustumPlanes", "UpdateGaze", true);
+        Guard("Awards","Give","InTest");
+        Guard("Settings","Save","InTest");
+        Guard("RInput","UpdateMousePosition","InTest");
+        GameTestInputGuard();
+        if (g.AssemblyReferences.Any(r => r.Name == g.Assembly.Name.Name))
+            throw new InvalidOperationException("Unexpected self-reference");
+        g.Write(args[2]);
+        Console.WriteLine("Wove DinnVR into private game assembly.");
+    }
+
+    static void GameTestInputGuard()
+    {
+        // Keep normal gameplay input unchanged. The silent simulator test must not capture the desktop mouse.
+        var il = Find("RInput","set_mode").Body.GetILProcessor();
+        foreach (var inst in il.Body.Instructions.Where(i => i.Operand is MethodReference mr &&
+            mr.DeclaringType.FullName == "UnityEngine.Cursor" && mr.Name == "set_lockState"))
+            inst.Operand = Hook("SetCursorLock");
+    }
+}

@@ -1,0 +1,13 @@
+/bin/
+/build/
+/dist/
+/logs/
+/run/
+/run-setup-*/
+/saves/
+*.user
+*.pdb
+*.dmp
+*.log
+.vs/
+__pycache__/
