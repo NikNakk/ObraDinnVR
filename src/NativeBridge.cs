@@ -43,6 +43,14 @@ namespace DinnVR
         }
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct GamepadState
+    {
+        internal float Lx, Ly, Rx, Ry, Lt, Rt;
+        internal uint Buttons;
+        internal uint Connected;
+    }
+
     internal static class Native
     {
         private const string Bridge = "DinnVRNative";
@@ -76,5 +84,8 @@ namespace DinnVR
 
         [DllImport(Bridge, CallingConvention = CallingConvention.Cdecl)]
         internal static extern void ODVR_Stop();
+
+        [DllImport(Bridge, CallingConvention = CallingConvention.Cdecl)]
+        internal static extern int ODVR_PollGamepad(out GamepadState state);
     }
 }

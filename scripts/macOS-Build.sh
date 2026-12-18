@@ -39,6 +39,7 @@ mcs -nologo -noconfig -nostdlib -target:library -langversion:Latest -optimize+ -
     -r:"$MANAGED/UnityEngine.AudioModule.dll" \
     -r:"$MANAGED/UnityEngine.UIModule.dll" \
     -r:"$MANAGED/UnityEngine.UI.dll" \
+    -r:"$MANAGED/Rewired_Core.dll" \
     -out:"$ROOT/bin/DinnVR.dll" \
     "$ROOT"/src/*.cs
 

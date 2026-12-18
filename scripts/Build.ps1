@@ -25,7 +25,7 @@ foreach ($platform in 'Win32','x64') {
 
 $refs = 'mscorlib','System','System.Core','Assembly-CSharp','UnityEngine','UnityEngine.CoreModule',
     'UnityEngine.InputModule','UnityEngine.ImageConversionModule','UnityEngine.PhysicsModule','UnityEngine.AudioModule',
-    'UnityEngine.UIModule','UnityEngine.UI' | ForEach-Object { "/reference:$managed\$_.dll" }
+    'UnityEngine.UIModule','UnityEngine.UI','Rewired_Core' | ForEach-Object { "/reference:$managed\$_.dll" }
 $sources = Get-ChildItem -LiteralPath src -File -Filter '*.cs' | Sort-Object Name | ForEach-Object FullName
 & dotnet $csc /nologo /noconfig /nostdlib+ /target:library /langversion:7.3 /optimize+ /deterministic+ /out:bin\DinnVR.dll $refs $sources
 if ($LASTEXITCODE) {throw 'Managed driver build failed'}

@@ -1,5 +1,8 @@
 #import <Metal/Metal.h>
 #import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
+#import <QuartzCore/CAMetalLayer.h>
+#import <GameController/GameController.h>
 
 #define XR_USE_GRAPHICS_API_METAL
 #include <openxr/openxr.h>
@@ -34,8 +37,33 @@ struct FrameData {
     EyeData eyes[2];
 };
 
+struct GamepadState {
+    float lx, ly, rx, ry, lt, rt;
+    uint32_t buttons;
+    uint32_t connected;
+};
+
 static_assert(sizeof(EyeData) == 44 && sizeof(FrameData) == 104 && sizeof(XrPosef) == 28,
               "ABI struct layout mismatch");
+static_assert(sizeof(GamepadState) == 32, "GamepadState layout mismatch");
+
+void DisableDesktopWindowDisplaySync() {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @autoreleasepool {
+            for (NSWindow* win in [NSApp windows]) {
+                NSView* content = win.contentView;
+                if ([content.layer isKindOfClass:[CAMetalLayer class]]) {
+                    ((CAMetalLayer*)content.layer).displaySyncEnabled = NO;
+                }
+                for (NSView* sub in content.subviews) {
+                    if ([sub.layer isKindOfClass:[CAMetalLayer class]]) {
+                        ((CAMetalLayer*)sub.layer).displaySyncEnabled = NO;
+                    }
+                }
+            }
+        }
+    });
+}
 
 struct Swapchain {
     XrSwapchain handle = XR_NULL_HANDLE;
@@ -86,8 +114,9 @@ private:
     void ResetLocked();
     bool Check(XrResult result, const char* operation);
     MTLPixelFormat PickFormat(MTLPixelFormat srcFmt);
-    bool Prepare(id<MTLTexture> src, Swapchain& chain);
-    bool Copy(id<MTLTexture> src, Swapchain& chain);
+    bool PrepareSize(uint32_t w, uint32_t h, MTLPixelFormat srcFmt, Swapchain& chain);
+    bool CopySingle(id<MTLTexture> src, Swapchain& chain);
+    bool CopyStereoPair(id<MTLTexture> leftSrc, id<MTLTexture> rightSrc);
     void SetQuad(XrCompositionLayerQuad& quad, const Swapchain& chain,
                  const XrPosef& pose, float height);
 
@@ -139,6 +168,7 @@ bool MetalOpenXR::Open(void* probeTexPtr, const char* logPath, uint32_t scale) {
         log_ << "ODVR_Open: null probe texture" << std::endl;
         return false;
     }
+    DisableDesktopWindowDisplaySync();
     id<MTLTexture> probeTex = (__bridge id<MTLTexture>)probeTexPtr;
     terminal_ = false;
     if (OpenSession(probeTex, scale)) return true;
@@ -242,7 +272,10 @@ bool MetalOpenXR::OpenSession(id<MTLTexture> probeTex, uint32_t scale) {
         log_ << "Supported Metal swapchain formats:";
         for (int64_t f : formats_) log_ << " " << f;
         log_ << std::endl;
-        return true;
+
+        // Pre-allocate eye swapchains before the first 3D frame.
+        return PrepareSize(width_, height_, probeTex.pixelFormat, eyes_[0]) &&
+               PrepareSize(width_, height_, probeTex.pixelFormat, eyes_[1]);
     }
 }
 
@@ -297,7 +330,6 @@ int MetalOpenXR::Wait(FrameData& frame) {
     std::unique_lock<std::mutex> lock(mutex_);
     if (session_ == XR_NULL_HANDLE) return 0;
 
-    // Wait for the previous frame's render-thread submission to complete before starting the next frame.
     if (pending_.token != 0) {
         cv_.wait_for(lock, std::chrono::milliseconds(500), [this] { return pending_.token == 0; });
         if (pending_.token != 0) return 0;
@@ -372,7 +404,6 @@ MTLPixelFormat MetalOpenXR::PickFormat(MTLPixelFormat srcFmt) {
     auto hasFormat = [this](MTLPixelFormat f) {
         return std::find(formats_.begin(), formats_.end(), static_cast<int64_t>(f)) != formats_.end();
     };
-    // Prefer matching channel order in sRGB (matching OpenXRBridge.cpp), then exact match.
     switch (srcFmt) {
     case MTLPixelFormatRGBA8Unorm:
     case MTLPixelFormatRGBA8Unorm_sRGB:
@@ -391,12 +422,10 @@ MTLPixelFormat MetalOpenXR::PickFormat(MTLPixelFormat srcFmt) {
     return MTLPixelFormatInvalid;
 }
 
-bool MetalOpenXR::Prepare(id<MTLTexture> src, Swapchain& chain) {
-    const uint32_t w = static_cast<uint32_t>(src.width);
-    const uint32_t h = static_cast<uint32_t>(src.height);
-    const MTLPixelFormat format = PickFormat(src.pixelFormat);
+bool MetalOpenXR::PrepareSize(uint32_t w, uint32_t h, MTLPixelFormat srcFmt, Swapchain& chain) {
+    const MTLPixelFormat format = PickFormat(srcFmt);
     if (format == MTLPixelFormatInvalid || w == 0 || h == 0) {
-        log_ << "Unsupported Metal source texture format " << static_cast<unsigned long>(src.pixelFormat)
+        log_ << "Unsupported Metal source texture format " << static_cast<unsigned long>(srcFmt)
              << " (" << w << "x" << h << ")" << std::endl;
         return false;
     }
@@ -425,16 +454,19 @@ bool MetalOpenXR::Prepare(id<MTLTexture> src, Swapchain& chain) {
         }
         if (chain.images.empty()) return false;
         log_ << "Swapchain " << w << "x" << h
-             << " sourceFmt=" << static_cast<unsigned long>(src.pixelFormat)
+             << " sourceFmt=" << static_cast<unsigned long>(srcFmt)
              << " xrFmt=" << static_cast<unsigned long>(format)
              << " images=" << chain.images.size() << std::endl;
     }
     return true;
 }
 
-bool MetalOpenXR::Copy(id<MTLTexture> src, Swapchain& chain) {
+bool MetalOpenXR::CopySingle(id<MTLTexture> src, Swapchain& chain) {
     @autoreleasepool {
-        if (!src || !Prepare(src, chain)) return false;
+        if (!src || !PrepareSize(static_cast<uint32_t>(src.width), static_cast<uint32_t>(src.height),
+                                 src.pixelFormat, chain)) {
+            return false;
+        }
         XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         uint32_t index = 0;
         if (!Check(xrAcquireSwapchainImage(chain.handle, &acquire, &index), "xrAcquireSwapchainImage")) {
@@ -451,13 +483,11 @@ bool MetalOpenXR::Copy(id<MTLTexture> src, Swapchain& chain) {
             id<MTLTexture> dst = (__bridge id<MTLTexture>)chain.images[index].texture;
             id<MTLCommandBuffer> cmd = [queue_ commandBuffer];
             id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
-            const NSUInteger copyW = std::min(src.width, dst.width);
-            const NSUInteger copyH = std::min(src.height, dst.height);
             [blit copyFromTexture:src
                       sourceSlice:0
                       sourceLevel:0
                      sourceOrigin:MTLOriginMake(0, 0, 0)
-                       sourceSize:MTLSizeMake(copyW, copyH, 1)
+                       sourceSize:MTLSizeMake(std::min(src.width, dst.width), std::min(src.height, dst.height), 1)
                         toTexture:dst
                  destinationSlice:0
                  destinationLevel:0
@@ -466,13 +496,81 @@ bool MetalOpenXR::Copy(id<MTLTexture> src, Swapchain& chain) {
             [cmd commit];
             [cmd waitUntilCompleted];
             copied = (cmd.status == MTLCommandBufferStatusCompleted);
-            if (!copied) {
-                log_ << "Metal blit failed status=" << static_cast<long>(cmd.status) << std::endl;
-            }
         }
         XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         const bool released = Check(xrReleaseSwapchainImage(chain.handle, &release), "xrReleaseSwapchainImage");
         return copied && released;
+    }
+}
+
+bool MetalOpenXR::CopyStereoPair(id<MTLTexture> leftSrc, id<MTLTexture> rightSrc) {
+    @autoreleasepool {
+        id<MTLTexture> srcs[kEyeCount] = {leftSrc, rightSrc};
+        uint32_t indices[kEyeCount] = {0, 0};
+        bool acquired[kEyeCount] = {false, false};
+        for (int i = 0; i < kEyeCount; ++i) {
+            if (!srcs[i] ||
+                !PrepareSize(static_cast<uint32_t>(srcs[i].width), static_cast<uint32_t>(srcs[i].height),
+                             srcs[i].pixelFormat, eyes_[i])) {
+                return false;
+            }
+        }
+        XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+        XrSwapchainImageWaitInfo waitInfo{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+        waitInfo.timeout = XR_INFINITE_DURATION;
+        bool ready = true;
+        for (int i = 0; i < kEyeCount; ++i) {
+            if (!Check(xrAcquireSwapchainImage(eyes_[i].handle, &acquire, &indices[i]), "xrAcquireSwapchainImage")) {
+                ready = false;
+                break;
+            }
+            acquired[i] = true;
+            if (xrWaitSwapchainImage(eyes_[i].handle, &waitInfo) != XR_SUCCESS) {
+                log_ << "xrWaitSwapchainImage failed" << std::endl;
+                ready = false;
+                break;
+            }
+        }
+
+        // Batch both eye blits into a single command buffer and single GPU wait.
+        bool copied = false;
+        if (ready) {
+            id<MTLCommandBuffer> cmd = [queue_ commandBuffer];
+            id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+            bool ok = true;
+            for (int i = 0; i < kEyeCount; ++i) {
+                if (indices[i] >= eyes_[i].images.size() || !eyes_[i].images[indices[i]].texture) {
+                    ok = false;
+                    break;
+                }
+                id<MTLTexture> dst = (__bridge id<MTLTexture>)eyes_[i].images[indices[i]].texture;
+                [blit copyFromTexture:srcs[i]
+                          sourceSlice:0
+                          sourceLevel:0
+                         sourceOrigin:MTLOriginMake(0, 0, 0)
+                           sourceSize:MTLSizeMake(std::min(srcs[i].width, dst.width),
+                                                  std::min(srcs[i].height, dst.height), 1)
+                            toTexture:dst
+                     destinationSlice:0
+                     destinationLevel:0
+                    destinationOrigin:MTLOriginMake(0, 0, 0)];
+            }
+            [blit endEncoding];
+            if (ok) {
+                [cmd commit];
+                [cmd waitUntilCompleted];
+                copied = (cmd.status == MTLCommandBufferStatusCompleted);
+            }
+        }
+
+        XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        bool released = true;
+        for (int i = 0; i < kEyeCount; ++i) {
+            if (acquired[i]) {
+                released = Check(xrReleaseSwapchainImage(eyes_[i].handle, &release), "xrReleaseSwapchainImage") && released;
+            }
+        }
+        return ready && copied && released;
     }
 }
 
@@ -504,8 +602,7 @@ void MetalOpenXR::Render(int32_t token) {
     uint32_t layerCount = 0;
     Layer submitted = Layer::Empty;
 
-    if (pending_.layer == Layer::Stereo &&
-        Copy(pending_.source[0], eyes_[0]) && Copy(pending_.source[1], eyes_[1])) {
+    if (pending_.layer == Layer::Stereo && CopyStereoPair(pending_.source[0], pending_.source[1])) {
         for (int eye = 0; eye < kEyeCount; ++eye) {
             const auto& view = pending_.views[eye];
             views[eye].pose = view.pose;
@@ -518,7 +615,7 @@ void MetalOpenXR::Render(int32_t token) {
         projection.views = views;
         layers[layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection);
         submitted = Layer::Stereo;
-    } else if (pending_.layer == Layer::Screen && Copy(pending_.source[0], screen_)) {
+    } else if (pending_.layer == Layer::Screen && CopySingle(pending_.source[0], screen_)) {
         SetQuad(quad, screen_, pending_.quadPose, 0.95f);
         layers[layerCount++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
         submitted = Layer::Screen;
@@ -609,6 +706,52 @@ void RenderEvent(int32_t token) {
     if (token > 0) Bridge().Render(token);
 }
 
+int PollNativeGamepad(GamepadState* out) {
+    if (!out) return 0;
+    *out = {};
+    @autoreleasepool {
+        GCController* controller = nil;
+        if (@available(macOS 11.3, *)) {
+            controller = [GCController current];
+        }
+        if (!controller || !controller.extendedGamepad) {
+            for (GCController* c in [GCController controllers]) {
+                if (c.extendedGamepad) {
+                    controller = c;
+                    break;
+                }
+            }
+        }
+        if (!controller || !controller.extendedGamepad) return 0;
+        GCExtendedGamepad* gp = controller.extendedGamepad;
+        out->connected = 1;
+        out->lx = gp.leftThumbstick.xAxis.value;
+        out->ly = gp.leftThumbstick.yAxis.value;
+        out->rx = gp.rightThumbstick.xAxis.value;
+        out->ry = gp.rightThumbstick.yAxis.value;
+        out->lt = gp.leftTrigger.value;
+        out->rt = gp.rightTrigger.value;
+
+        uint32_t b = 0;
+        if (gp.buttonA.pressed) b |= (1u << 0);
+        if (gp.buttonB.pressed) b |= (1u << 1);
+        if (gp.buttonX.pressed) b |= (1u << 2);
+        if (gp.buttonY.pressed) b |= (1u << 3);
+        if (gp.leftShoulder.pressed) b |= (1u << 4);
+        if (gp.rightShoulder.pressed) b |= (1u << 5);
+        if (gp.dpad.up.pressed) b |= (1u << 6);
+        if (gp.dpad.down.pressed) b |= (1u << 7);
+        if (gp.dpad.left.pressed) b |= (1u << 8);
+        if (gp.dpad.right.pressed) b |= (1u << 9);
+        if (gp.buttonMenu.pressed) b |= (1u << 10);
+        if (gp.buttonOptions && gp.buttonOptions.pressed) b |= (1u << 11);
+        if (gp.leftThumbstickButton && gp.leftThumbstickButton.pressed) b |= (1u << 12);
+        if (gp.rightThumbstickButton && gp.rightThumbstickButton.pressed) b |= (1u << 13);
+        out->buttons = b;
+        return 1;
+    }
+}
+
 } // namespace
 
 extern "C" {
@@ -640,6 +783,10 @@ __attribute__((visibility("default"))) void* ODVR_RenderEvent() {
 
 __attribute__((visibility("default"))) void ODVR_Stop() {
     Bridge().Stop();
+}
+
+__attribute__((visibility("default"))) int ODVR_PollGamepad(GamepadState* out) {
+    return PollNativeGamepad(out);
 }
 
 }

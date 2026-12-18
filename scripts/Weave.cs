@@ -118,10 +118,49 @@ static class Weave
                 Guard("Settings","Save","InTest");
                 Guard("RInput","UpdateMousePosition","InTest");
                 GameTestInputGuard();
+                HookGamepad();
                 if (g.AssemblyReferences.Any(r => r.Name == g.Assembly.Name.Name))
                     throw new InvalidOperationException("Unexpected self-reference");
                 g.Write(args[2]);
                 Console.WriteLine("Wove DinnVR into private game assembly.");
+            }
+        }
+    }
+
+    static void HookGamepad()
+    {
+        var map = new System.Collections.Generic.Dictionary<string, string>
+        {
+            { "System.Boolean Rewired.Player::GetButton(System.Int32)", "PlayerGetButton" },
+            { "System.Boolean Rewired.Player::GetButtonDown(System.Int32)", "PlayerGetButtonDown" },
+            { "System.Boolean Rewired.Player::GetButtonUp(System.Int32)", "PlayerGetButtonUp" },
+            { "System.Boolean Rewired.Player::GetButtonRepeating(System.Int32)", "PlayerGetButtonRepeating" },
+            { "System.Boolean Rewired.Player::GetNegativeButtonDown(System.Int32)", "PlayerGetNegativeButtonDown" },
+            { "System.Single Rewired.Player::GetAxis(System.Int32)", "PlayerGetAxis" },
+            { "System.Boolean Rewired.Player::GetAnyButton()", "PlayerGetAnyButton" },
+            { "System.Boolean Rewired.Player::GetButtonDown(System.String)", "PlayerGetButtonDownName" },
+            { "System.Boolean Rewired.Player::GetNegativeButtonDown(System.String)", "PlayerGetNegativeButtonDownName" },
+            { "System.Single Rewired.Player::GetAxisRaw(System.String)", "PlayerGetAxisRawName" },
+        };
+        foreach (var typeName in new[] { "RInput", "Rewired.Integration.UnityUI.RewiredStandaloneInputModule", "CustomStandaloneInputModule" })
+        {
+            var t = game.GetType(typeName);
+            if (t == null) continue;
+            foreach (var m in t.Methods)
+            {
+                if (!m.HasBody) continue;
+                foreach (var inst in m.Body.Instructions)
+                {
+                    if ((inst.OpCode == Call || inst.OpCode == Callvirt) && inst.Operand is MethodReference mr)
+                    {
+                        string hookName;
+                        if (map.TryGetValue(mr.FullName, out hookName))
+                        {
+                            inst.OpCode = Call;
+                            inst.Operand = Hook(hookName);
+                        }
+                    }
+                }
             }
         }
     }
