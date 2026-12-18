@@ -498,7 +498,6 @@ bool MetalOpenXR::CopySingle(id<MTLTexture> src, Swapchain& chain) {
                 destinationOrigin:MTLOriginMake(0, 0, 0)];
             [blit endEncoding];
             [cmd commit];
-            [cmd waitUntilScheduled];
             copied = (cmd.status != MTLCommandBufferStatusError);
         }
         XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
@@ -562,7 +561,6 @@ bool MetalOpenXR::CopyStereoPair(id<MTLTexture> leftSrc, id<MTLTexture> rightSrc
             [blit endEncoding];
             if (ok) {
                 [cmd commit];
-                [cmd waitUntilScheduled];
                 copied = (cmd.status != MTLCommandBufferStatusError);
             }
         }

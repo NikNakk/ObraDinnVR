@@ -2,7 +2,7 @@
 set -euo pipefail
 
 GAME_PATH=""
-PERCENT=100
+PERCENT=80
 STAGE_ONLY=0
 
 while [[ $# -gt 0 ]]; do
@@ -154,7 +154,7 @@ cd "$RUN"
 exec "$RUN/ObraDinnVR.app/Contents/MacOS/ObraDinn" \
     -force-metal \
     -screen-fullscreen 0 \
-    -screen-width 1280 \
-    -screen-height 720 \
+    -screen-width 640 \
+    -screen-height 360 \
     -logFile "$ROOT/logs/Unity.log" \
     freefps log
