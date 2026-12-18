@@ -50,6 +50,10 @@ static_assert(sizeof(GamepadState) == 32, "GamepadState layout mismatch");
 void DisableDesktopWindowDisplaySync() {
     dispatch_async(dispatch_get_main_queue(), ^{
         @autoreleasepool {
+            if (@available(macOS 11.3, *)) {
+                GCController.shouldMonitorBackgroundEvents = YES;
+            }
+            [GCController startWirelessControllerDiscoveryWithCompletionHandler:nil];
             for (NSWindow* win in [NSApp windows]) {
                 NSView* content = win.contentView;
                 if ([content.layer isKindOfClass:[CAMetalLayer class]]) {
