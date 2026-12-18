@@ -8,7 +8,8 @@ namespace DinnVR
 {
     public sealed partial class Driver : MonoBehaviour
     {
-        static readonly string root = Path.GetFullPath(Path.Combine(Application.dataPath, "../.."));
+        static readonly string root = Path.GetFullPath(Path.Combine(Application.dataPath,
+            Application.platform == RuntimePlatform.OSXPlayer ? "../../.." : "../.."));
         static readonly string logs = Path.Combine(root,"logs");
         static readonly bool test = Environment.GetEnvironmentVariable("DINNVR_TEST") == "1";
         static readonly bool runtimeCheck = test && Environment.GetEnvironmentVariable("DINNVR_HARDWARE_CHECK") == "1";
@@ -136,7 +137,11 @@ namespace DinnVR
             Log("Unity " + Application.unityVersion + " " + SystemInfo.graphicsDeviceType +
                 " " + SystemInfo.graphicsDeviceName + " " + QualitySettings.activeColorSpace +
                 " percent=" + resolution + " saves=" + SavePath() + " prefs=" + Application.persistentDataPath);
-            if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11 || IntPtr.Size != 4 ||
+            bool isMac = Application.platform == RuntimePlatform.OSXPlayer;
+            bool rendererOk = isMac
+                ? (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Metal && IntPtr.Size == 8)
+                : (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Direct3D11 && IntPtr.Size == 4);
+            if (!rendererOk ||
                 Marshal.SizeOf(typeof(FrameData)) != 104 || Marshal.SizeOf(typeof(OverlayPose)) != 28 ||
                 Native.ODVR_AbiVersion() != Native.AbiVersion) throw new InvalidOperationException("Incompatible renderer or bridge");
             endEvent = Native.ODVR_RenderEvent();
@@ -151,7 +156,7 @@ namespace DinnVR
                 if (Time.realtimeSinceStartup < nextAttempt) return false;
                 nextAttempt = Time.realtimeSinceStartup + 4f;
                 probe.Ensure(16, 16);
-                opened = Native.ODVR_Open(probe.Pointer, Path.Combine(logs,"OpenXR.log"), resolution) == 1;
+                opened = Native.Open(probe.Pointer, Path.Combine(logs,"OpenXR.log"), resolution) == 1;
                 Log("OpenXR host started=" + opened);
                 if (!opened) return false;
                 centered = false;

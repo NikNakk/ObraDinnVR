@@ -65,4 +65,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Package.ps1
 
 The build downloads and verifies the pinned OpenXR SDK and Mono.Cecil archives. The staging check generates a local copy of the game and verifies the patched assembly and shader hashes. The packaging script reads an explicit list of mod files and writes a Windows ZIP and SHA-256 checksum under `dist`. Keep your local game copy and generated game files private.
 
+### Build from source on macOS (Metal + OpenXR)
+
+Requires Xcode command-line tools, CMake 3.25+, Mono (`mcs`/`mono`), the unmodified macOS **1.2.122** `ObraDinn.app`, and a working `x86_64` macOS OpenXR runtime (such as Monado via Threshold XR).
+
+```bash
+./scripts/macOS-Build.sh "/path/to/ObraDinn.app"
+./scripts/macOS-Launch.sh --game "/path/to/ObraDinn.app" --stage-only
+./scripts/macOS-Launch.sh
+```
+
 See [third-party notices](THIRD_PARTY.md) for dependency sources and licenses. This project is independent of the game's developer.

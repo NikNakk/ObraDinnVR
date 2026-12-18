@@ -79,47 +79,51 @@ static class Weave
     {
         if (args.Length != 5) throw new ArgumentException("Run the Obra Dinn VR launcher to stage the game.");
         ShaderPatch.Build(args[3], args[4]);
-        using var resolver = new DefaultAssemblyResolver();
-        resolver.AddSearchDirectory(System.IO.Path.GetDirectoryName(args[0]));
-        resolver.AddSearchDirectory(System.IO.Path.GetDirectoryName(args[1]));
-        using var g = ModuleDefinition.ReadModule(args[0], new ReaderParameters { AssemblyResolver = resolver });
-        using var mod = ModuleDefinition.ReadModule(args[1]);
-        game = g;
-        driver = mod.GetType("DinnVR.Driver");
-        ReplaceBody("ScreenHelper", "Start", "ConfigureWindow");
-        ReplaceBody("ScreenHelper", "ApplyScreenResolution", "ConfigureWindow");
-        Swap("SaveData", "GetFilepath", "UnityEngine.Application::get_persistentDataPath", "SavePath");
-        ReplaceBody("Resolution", "get_bufferW", "BufferWidth");
-        ReplaceBody("Resolution", "get_bufferH", "BufferHeight");
-        Swap("Monitor", "OnPreRender", "OneBit::RenderForMonitor", "Draw", true);
-        Guard("Monitor","OnRenderImage","Mirror",Ldarg_0,Ldarg_2);
-        Swap("RenderLayer", "Render", "UnityEngine.Camera::Render", "DrawLayer");
-        Swap("RenderLayer", "GetViewProj", "UnityEngine.Matrix4x4::Perspective", "Perspective");
-        Swap("OneBit", "Render", "UnityEngine.Time::get_realtimeSinceStartup", "RealTime");
-        TrackEffects();
-        // Preserve menu and portrait style decisions. Only the two world passes override this getter.
-        var style = Find("OneBit", "get_defaultStyleId").Body.GetILProcessor();
-        var first = style.Body.Instructions[0];
-        style.InsertBefore(first, Instruction.Create(Call, Hook("InEye")));
-        style.InsertBefore(first, Instruction.Create(Brfalse, first));
-        style.InsertBefore(first, Instruction.Create(Ldc_I4_1)); // StyleId.Default, full eye resolution
-        style.InsertBefore(first, Instruction.Create(Ret));
-        Guard("MouseLook","Update","UseTrackedLook",Ldarg_0);
-        var bob = Find("HeadMotion","SetOffset").Body.GetILProcessor();
-        var entry = bob.Body.Instructions[0];
-        bob.InsertBefore(entry, Instruction.Create(Ldarg_1));
-        bob.InsertBefore(entry, Instruction.Create(Ldarg_2));
-        bob.InsertBefore(entry, Instruction.Create(Call, Hook("FilterBob")));
-        bob.InsertBefore(entry, Instruction.Create(Starg, bob.Body.Method.Parameters[1]));
-        Swap("HeadMotion", "LateUpdate", "Player::UpdateMainCameraFrustumPlanes", "UpdateGaze", true);
-        Guard("Awards","Give","InTest");
-        Guard("Settings","Save","InTest");
-        Guard("RInput","UpdateMousePosition","InTest");
-        GameTestInputGuard();
-        if (g.AssemblyReferences.Any(r => r.Name == g.Assembly.Name.Name))
-            throw new InvalidOperationException("Unexpected self-reference");
-        g.Write(args[2]);
-        Console.WriteLine("Wove DinnVR into private game assembly.");
+        using (var resolver = new DefaultAssemblyResolver())
+        {
+            resolver.AddSearchDirectory(System.IO.Path.GetDirectoryName(args[0]));
+            resolver.AddSearchDirectory(System.IO.Path.GetDirectoryName(args[1]));
+            using (var g = ModuleDefinition.ReadModule(args[0], new ReaderParameters { AssemblyResolver = resolver }))
+            using (var mod = ModuleDefinition.ReadModule(args[1]))
+            {
+                game = g;
+                driver = mod.GetType("DinnVR.Driver");
+                ReplaceBody("ScreenHelper", "Start", "ConfigureWindow");
+                ReplaceBody("ScreenHelper", "ApplyScreenResolution", "ConfigureWindow");
+                Swap("SaveData", "GetFilepath", "UnityEngine.Application::get_persistentDataPath", "SavePath");
+                ReplaceBody("Resolution", "get_bufferW", "BufferWidth");
+                ReplaceBody("Resolution", "get_bufferH", "BufferHeight");
+                Swap("Monitor", "OnPreRender", "OneBit::RenderForMonitor", "Draw", true);
+                Guard("Monitor","OnRenderImage","Mirror",Ldarg_0,Ldarg_2);
+                Swap("RenderLayer", "Render", "UnityEngine.Camera::Render", "DrawLayer");
+                Swap("RenderLayer", "GetViewProj", "UnityEngine.Matrix4x4::Perspective", "Perspective");
+                Swap("OneBit", "Render", "UnityEngine.Time::get_realtimeSinceStartup", "RealTime");
+                TrackEffects();
+                // Preserve menu and portrait style decisions. Only the two world passes override this getter.
+                var style = Find("OneBit", "get_defaultStyleId").Body.GetILProcessor();
+                var first = style.Body.Instructions[0];
+                style.InsertBefore(first, Instruction.Create(Call, Hook("InEye")));
+                style.InsertBefore(first, Instruction.Create(Brfalse, first));
+                style.InsertBefore(first, Instruction.Create(Ldc_I4_1)); // StyleId.Default, full eye resolution
+                style.InsertBefore(first, Instruction.Create(Ret));
+                Guard("MouseLook","Update","UseTrackedLook",Ldarg_0);
+                var bob = Find("HeadMotion","SetOffset").Body.GetILProcessor();
+                var entry = bob.Body.Instructions[0];
+                bob.InsertBefore(entry, Instruction.Create(Ldarg_1));
+                bob.InsertBefore(entry, Instruction.Create(Ldarg_2));
+                bob.InsertBefore(entry, Instruction.Create(Call, Hook("FilterBob")));
+                bob.InsertBefore(entry, Instruction.Create(Starg, bob.Body.Method.Parameters[1]));
+                Swap("HeadMotion", "LateUpdate", "Player::UpdateMainCameraFrustumPlanes", "UpdateGaze", true);
+                Guard("Awards","Give","InTest");
+                Guard("Settings","Save","InTest");
+                Guard("RInput","UpdateMousePosition","InTest");
+                GameTestInputGuard();
+                if (g.AssemblyReferences.Any(r => r.Name == g.Assembly.Name.Name))
+                    throw new InvalidOperationException("Unexpected self-reference");
+                g.Write(args[2]);
+                Console.WriteLine("Wove DinnVR into private game assembly.");
+            }
+        }
     }
 
     static void GameTestInputGuard()

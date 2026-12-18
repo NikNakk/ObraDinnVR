@@ -45,7 +45,7 @@ namespace DinnVR
 
     internal static class Native
     {
-        private const string Bridge = "DinnVRNative.dll";
+        private const string Bridge = "DinnVRNative";
         internal const int AbiVersion = 4;
 
         [DllImport(Bridge, CallingConvention = CallingConvention.Cdecl)]
@@ -53,6 +53,16 @@ namespace DinnVR
 
         [DllImport(Bridge, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode, ExactSpelling = true)]
         internal static extern int ODVR_Open(IntPtr resource, string logPath, uint scale);
+
+        [DllImport(Bridge, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi, ExactSpelling = true)]
+        internal static extern int ODVR_OpenUtf8(IntPtr resource, string logPath, uint scale);
+
+        internal static int Open(IntPtr resource, string logPath, uint scale)
+        {
+            return Application.platform == RuntimePlatform.OSXPlayer
+                ? ODVR_OpenUtf8(resource, logPath, scale)
+                : ODVR_Open(resource, logPath, scale);
+        }
 
         [DllImport(Bridge, CallingConvention = CallingConvention.Cdecl)]
         internal static extern int ODVR_Wait(out FrameData frame);

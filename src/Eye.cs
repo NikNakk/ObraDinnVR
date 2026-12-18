@@ -54,10 +54,13 @@ namespace DinnVR
             if (Pointer == IntPtr.Zero) throw new InvalidOperationException("Invalid D3D11 texture");
         }
 
+        static readonly bool flipY = Environment.GetEnvironmentVariable("DINNVR_FLIP_Y") != "0";
+
         internal void CopyFlipped(RenderTexture source)
         {
             Ensure(source.width, source.height);
-            Graphics.Blit(source, Texture, new Vector2(1f, -1f), new Vector2(0f, 1f));
+            if (flipY) Graphics.Blit(source, Texture, new Vector2(1f, -1f), new Vector2(0f, 1f));
+            else Graphics.Blit(source, Texture);
         }
 
         internal void Capture(string name)
