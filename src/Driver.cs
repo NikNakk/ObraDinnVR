@@ -212,7 +212,16 @@ namespace DinnVR
             var saved = RenderTexture.active;
             try
             {
-                if (!initialized) Init();
+                if (!initialized)
+                {
+                    Init();
+                    if (Application.platform == RuntimePlatform.OSXPlayer)
+                    {
+                        one.RenderForMonitor(final);
+                        GL.IssuePluginEvent(endEvent, 0);
+                        return;
+                    }
+                }
                 waiting = Wait();
                 if (waiting)
                 {
@@ -245,7 +254,11 @@ namespace DinnVR
             finally
             {
                 RenderTexture.active = saved;
-                if (waiting) GL.IssuePluginEvent(endEvent, frame.Token);
+                if (waiting)
+                {
+                    if (Application.platform == RuntimePlatform.OSXPlayer) GL.Flush();
+                    GL.IssuePluginEvent(endEvent, frame.Token);
+                }
             }
             if (!produced && !(opened && stereo && renderedFrame >= 0 && Time.frameCount-renderedFrame <= 2))
             {

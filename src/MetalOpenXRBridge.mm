@@ -21,6 +21,34 @@
 
 namespace {
 
+struct UnityInterfaceGUID {
+    uint64_t m_GUIDHigh;
+    uint64_t m_GUIDLow;
+};
+
+struct IUnityInterfaces {
+    void* (*GetInterface)(const UnityInterfaceGUID* guid);
+    void (*RegisterInterface)(const UnityInterfaceGUID* guid, void* ptr);
+    void* (*GetInterfaceSplit)(uint64_t guidHigh, uint64_t guidLow);
+    void (*RegisterInterfaceSplit)(uint64_t guidHigh, uint64_t guidLow, void* ptr);
+};
+
+// Unity 2017.4 IUnityGraphicsMetal interface
+struct IUnityGraphicsMetal {
+    NSBundle* (*MetalBundle)();
+    id<MTLDevice> (*MetalDevice)();
+    id<MTLCommandBuffer> (*CurrentCommandBuffer)();
+    id<MTLCommandEncoder> (*CurrentCommandEncoder)();
+    void (*EndCurrentCommandEncoder)();
+};
+
+constexpr UnityInterfaceGUID kUnityGraphicsMetalGUID = {
+    0x992C8EAEA95811E5ULL, 0x9A62C4B5B9876117ULL
+};
+
+IUnityGraphicsMetal* g_unityMetal = nullptr;
+id<MTLCommandQueue> g_unityQueue = nil;
+
 constexpr int kAbiVersion = 4;
 constexpr auto kStereo = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 constexpr int kEyeCount = 2;
@@ -187,13 +215,19 @@ bool MetalOpenXR::OpenSession(id<MTLTexture> probeTex, uint32_t scale) {
             log_ << "Could not get MTLDevice from Unity texture" << std::endl;
             return false;
         }
-        queue_ = [device_ newCommandQueue];
+        if (g_unityQueue) {
+            queue_ = g_unityQueue;
+        } else {
+            queue_ = [device_ newCommandQueue];
+        }
         if (!queue_) {
             log_ << "Could not create MTLCommandQueue" << std::endl;
             return false;
         }
         log_ << "Metal device: " << [[device_ name] UTF8String]
-             << " probeFormat=" << static_cast<unsigned long>(probeTex.pixelFormat) << std::endl;
+             << " probeFormat=" << static_cast<unsigned long>(probeTex.pixelFormat)
+             << " unityMetal=" << (g_unityMetal ? "yes" : "no")
+             << " unityQueue=" << (g_unityQueue ? "yes" : "no") << std::endl;
 
         const char* extensions[] = {XR_KHR_METAL_ENABLE_EXTENSION_NAME};
         XrInstanceCreateInfo create{XR_TYPE_INSTANCE_CREATE_INFO};
@@ -705,6 +739,15 @@ MetalOpenXR& Bridge() {
 }
 
 void RenderEvent(int32_t token) {
+    if (token == 0) {
+        if (g_unityMetal && !g_unityQueue) {
+            id<MTLCommandBuffer> cb = g_unityMetal->CurrentCommandBuffer();
+            if (cb) {
+                g_unityQueue = [cb commandQueue];
+            }
+        }
+        return;
+    }
     if (token > 0) Bridge().Render(token);
 }
 
@@ -757,6 +800,19 @@ int PollNativeGamepad(GamepadState* out) {
 } // namespace
 
 extern "C" {
+
+__attribute__((visibility("default"))) void UnityPluginLoad(IUnityInterfaces* interfaces) {
+    if (interfaces && interfaces->GetInterfaceSplit) {
+        g_unityMetal = static_cast<IUnityGraphicsMetal*>(
+            interfaces->GetInterfaceSplit(kUnityGraphicsMetalGUID.m_GUIDHigh,
+                                          kUnityGraphicsMetalGUID.m_GUIDLow));
+    }
+}
+
+__attribute__((visibility("default"))) void UnityPluginUnload() {
+    g_unityMetal = nullptr;
+    g_unityQueue = nil;
+}
 
 __attribute__((visibility("default"))) int ODVR_AbiVersion() {
     return kAbiVersion;

@@ -41,7 +41,7 @@ confirm_copy() {
         "Contents/Resources/Data/globalgamemanagers"
         "Contents/Resources/Data/globalgamemanagers.assets"
         "Contents/Resources/Data/Managed/DinnVR.dll"
-        "Contents/Frameworks/MonoEmbedRuntime/osx/libDinnVRNative.dylib"
+        "Contents/Plugins/DinnVRNative.bundle/Contents/MacOS/DinnVRNative"
     )
     local -a expected=(
         "E194BE823ED838B084F4DC03DD37B60F7BC41B96148838C328C8359D9D980B3F"
@@ -98,13 +98,23 @@ else
         "$GAME_APP/Contents/Resources/Data/globalgamemanagers.assets" \
         "$DATA/globalgamemanagers.assets"
 
-    mkdir -p "$STAGE/ObraDinnVR.app/Contents/Frameworks/MonoEmbedRuntime/osx"
-    for dir in \
-        "$STAGE/ObraDinnVR.app/Contents/Frameworks/MonoEmbedRuntime/osx" \
-        "$STAGE/ObraDinnVR.app/Contents/Plugins" \
-        "$STAGE/ObraDinnVR.app/Contents/Frameworks"; do
-        cp "$BIN/libDinnVRNative.dylib" "$dir/"
-    done
+    BUNDLE="$STAGE/ObraDinnVR.app/Contents/Plugins/DinnVRNative.bundle"
+    mkdir -p "$BUNDLE/Contents/MacOS" "$STAGE/ObraDinnVR.app/Contents/Frameworks/MonoEmbedRuntime/osx"
+    cp "$BIN/libDinnVRNative.dylib" "$BUNDLE/Contents/MacOS/DinnVRNative"
+    cat <<'PLIST' > "$BUNDLE/Contents/Info.plist"
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>DinnVRNative</string>
+  <key>CFBundleIdentifier</key><string>com.obradinnvr.native</string>
+  <key>CFBundlePackageType</key><string>BNDL</string>
+  <key>CFBundleVersion</key><string>1</string>
+</dict>
+</plist>
+PLIST
+    ln -sf "../../../Plugins/DinnVRNative.bundle/Contents/MacOS/DinnVRNative" \
+        "$STAGE/ObraDinnVR.app/Contents/Frameworks/MonoEmbedRuntime/osx/libDinnVRNative.dylib"
 
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier co.3909.ObraDinnVR" "$STAGE/ObraDinnVR.app/Contents/Info.plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleName ObraDinnVR" "$STAGE/ObraDinnVR.app/Contents/Info.plist"
