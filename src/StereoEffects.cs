@@ -15,6 +15,16 @@ namespace DinnVR
         static float desktopMoon;
         static bool correctEffects = true;
 
+        public static Vector4 FixCurtain(OneBit.CurtainSettings curtain, Vector4 value)
+        {
+            if (eyeActive && correctEffects && curtain != null && !curtain.useWorldCenter)
+            {
+                value.x = -(tangents.x + tangents.y) / (tangents.y - tangents.x);
+                value.y = -(tangents.z + tangents.w) / (tangents.w - tangents.z);
+            }
+            return value;
+        }
+
         public static void RememberSparkle(OneBit owner, Sparkle selected, Vector3 desktopViewport)
         {
             markerOwner = owner;

@@ -73,6 +73,18 @@ static class Weave
         il.InsertBefore(next, Instruction.Create(Ldloc, m.Body.Variables[5]));
         il.InsertBefore(next, Instruction.Create(Call, Hook("RememberSparkle")));
         Swap("Sky", "LateUpdate", "UnityEngine.Material::SetFloat", "RememberSky", true);
+
+        // Align OneBit's closing curtain center to each eye's optical center when not world-anchored.
+        var curtainType = game.GetType("OneBit").NestedTypes.Single(t => t.Name == "CurtainSettings");
+        var getParams0 = curtainType.Methods.Single(cm => cm.Name == "GetParams0");
+        var cil = getParams0.Body.GetILProcessor();
+        var retInst = getParams0.Body.Instructions.Single(i => i.OpCode == Ret);
+        var tmpVec = new VariableDefinition(getParams0.ReturnType);
+        getParams0.Body.Variables.Add(tmpVec);
+        cil.InsertBefore(retInst, Instruction.Create(Stloc, tmpVec));
+        cil.InsertBefore(retInst, Instruction.Create(Ldarg_0));
+        cil.InsertBefore(retInst, Instruction.Create(Ldloc, tmpVec));
+        cil.InsertBefore(retInst, Instruction.Create(Call, Hook("FixCurtain")));
     }
 
     static void Main(string[] args)
