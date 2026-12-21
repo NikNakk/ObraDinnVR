@@ -255,6 +255,24 @@ namespace DinnVR
             return gpCur.Connected != 0 && gpActive;
         }
 
+        public static bool UpdateGamepadCursor()
+        {
+            if (!useNativeGamepad) return false;
+            PollGamepad();
+            if (gpCur.Connected == 0 || !gpActive) return false;
+            if (RInput.controllerMouseEnabledForOneFrame)
+            {
+                float dt = Clock.active != null ? Clock.active.deltaTime : Time.unscaledDeltaTime;
+                float sx = (float)Resolution.screenW / Mathf.Max(1, Resolution.bufferW);
+                float sy = (float)Resolution.screenH / Mathf.Max(1, Resolution.bufferH);
+                float dx = GamepadAxis(gpCur, 18) * dt * 300f * sx;
+                float dy = GamepadAxis(gpCur, 19) * dt * 300f * sy;
+                var pos = RInput.mousePosition;
+                RInput.mousePosition = new Vector2(pos.x + dx, pos.y + dy);
+            }
+            return true;
+        }
+
         public static string GamepadActionName(string actionId)
         {
             if (!useNativeGamepad) return null;

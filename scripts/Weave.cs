@@ -117,6 +117,7 @@ static class Weave
                 Guard("Awards","Give","InTest");
                 Guard("Settings","Save","InTest");
                 Guard("RInput","UpdateMousePosition","InTest");
+                Guard("RInput","UpdateMousePosition","UpdateGamepadCursor");
                 GameTestInputGuard();
                 HookGamepad();
                 if (g.AssemblyReferences.Any(r => r.Name == g.Assembly.Name.Name))
