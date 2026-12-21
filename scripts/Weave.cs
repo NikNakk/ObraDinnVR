@@ -163,6 +163,43 @@ static class Weave
                 }
             }
         }
+
+        // Return false from RInput.get_mouseIsActive when native macOS gamepad is active,
+        // so UI selection, sketch cursor, and FateEditor focus work in controller mode.
+        var mouseActive = Find("RInput", "get_mouseIsActive").Body.GetILProcessor();
+        var maStart = mouseActive.Body.Instructions[0];
+        mouseActive.InsertBefore(maStart, Instruction.Create(Call, Hook("SuppressMouseActive")));
+        mouseActive.InsertBefore(maStart, Instruction.Create(Brfalse, maStart));
+        mouseActive.InsertBefore(maStart, Instruction.Create(Ldc_I4_0));
+        mouseActive.InsertBefore(maStart, Instruction.Create(Ret));
+
+        // Provide PlayStation button glyph names for ActionGlyph / menu prompts on macOS.
+        var getActionName = Find("RInput", "GetActionName").Body.GetILProcessor();
+        var ganStart = getActionName.Body.Instructions[0];
+        var ganVar = new VariableDefinition(game.TypeSystem.String);
+        getActionName.Body.Variables.Add(ganVar);
+        getActionName.InsertBefore(ganStart, Instruction.Create(Ldarg_0));
+        getActionName.InsertBefore(ganStart, Instruction.Create(Call, Hook("GamepadActionName")));
+        getActionName.InsertBefore(ganStart, Instruction.Create(Stloc, ganVar));
+        getActionName.InsertBefore(ganStart, Instruction.Create(Ldloc, ganVar));
+        getActionName.InsertBefore(ganStart, Instruction.Create(Brfalse, ganStart));
+        getActionName.InsertBefore(ganStart, Instruction.Create(Ldloc, ganVar));
+        getActionName.InsertBefore(ganStart, Instruction.Create(Ret));
+
+        var decoder = game.GetType("RInput").NestedTypes.Single(t => t.Name == "ActionDecoder");
+        var actionIdField = decoder.Fields.Single(f => f.Name == "actionId");
+        var decGetName = decoder.Methods.Single(m => m.Name == "get_name").Body.GetILProcessor();
+        var decStart = decGetName.Body.Instructions[0];
+        var decVar = new VariableDefinition(game.TypeSystem.String);
+        decGetName.Body.Variables.Add(decVar);
+        decGetName.InsertBefore(decStart, Instruction.Create(Ldarg_0));
+        decGetName.InsertBefore(decStart, Instruction.Create(Ldfld, actionIdField));
+        decGetName.InsertBefore(decStart, Instruction.Create(Call, Hook("GamepadActionName")));
+        decGetName.InsertBefore(decStart, Instruction.Create(Stloc, decVar));
+        decGetName.InsertBefore(decStart, Instruction.Create(Ldloc, decVar));
+        decGetName.InsertBefore(decStart, Instruction.Create(Brfalse, decStart));
+        decGetName.InsertBefore(decStart, Instruction.Create(Ldloc, decVar));
+        decGetName.InsertBefore(decStart, Instruction.Create(Ret));
     }
 
     static void GameTestInputGuard()

@@ -10,6 +10,7 @@ namespace DinnVR
         static readonly bool useNativeGamepad = Application.platform == RuntimePlatform.OSXPlayer;
         static int gamepadFrame = -1;
         static GamepadState gpCur, gpPrev;
+        static bool gpActive;
         static float gpRepeatAt;
         static int gpRepeatMask;
 
@@ -59,12 +60,23 @@ namespace DinnVR
 
             if (gpCur.Connected != 0)
             {
+                bool anyGp = gpCur.Buttons != 0 ||
+                    Mathf.Abs(gpCur.Lx) > Deadzone || Mathf.Abs(gpCur.Ly) > Deadzone ||
+                    Mathf.Abs(gpCur.Rx) > Deadzone || Mathf.Abs(gpCur.Ry) > Deadzone ||
+                    gpCur.Lt > 0.25f || gpCur.Rt > 0.25f;
+                if (anyGp) gpActive = true;
+                else if (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1)) gpActive = false;
+
                 // Share/Create button or L3+R3 recenters VR pose (same as F6).
                 bool shareDown = ((gpCur.Buttons & BtnShare) != 0) && ((gpPrev.Buttons & BtnShare) == 0);
                 bool sticksCur = (gpCur.Buttons & (BtnL3 | BtnR3)) == (BtnL3 | BtnR3);
                 bool sticksPrev = (gpPrev.Buttons & (BtnL3 | BtnR3)) == (BtnL3 | BtnR3);
                 if (shareDown || (sticksCur && !sticksPrev))
                     recenter = true;
+            }
+            else
+            {
+                gpActive = false;
             }
         }
 
@@ -234,6 +246,33 @@ namespace DinnVR
             PollGamepad();
             int id = NameToActionId(actionName);
             return id >= 0 && GamepadNegButton(gpCur, id) && !GamepadNegButton(gpPrev, id);
+        }
+
+        public static bool SuppressMouseActive()
+        {
+            if (!useNativeGamepad) return false;
+            PollGamepad();
+            return gpCur.Connected != 0 && gpActive;
+        }
+
+        public static string GamepadActionName(string actionId)
+        {
+            if (!useNativeGamepad) return null;
+            PollGamepad();
+            if (gpCur.Connected == 0) return null;
+            switch (actionId)
+            {
+                case "Action": return "Joy Cross";
+                case "Ui Submit": case "UISubmit": case "Ui MouseButton": return "Joy Cross";
+                case "Ui Back": case "UICancel": return "Joy Circle";
+                case "Manifest": return "Joy Triangle";
+                case "Ui Toc": return "Joy Square";
+                case "Ui PagePrev": case "Ui PagePrevStick": return "Joy L1";
+                case "Ui PageNext": case "Ui PageNextStick": return "Joy R1";
+                case "Zoom": return "Joy L2";
+                case "Pause": return "Joy Options";
+                default: return null;
+            }
         }
 
         public static float PlayerGetAxisRawName(Rewired.Player player, string actionName)
