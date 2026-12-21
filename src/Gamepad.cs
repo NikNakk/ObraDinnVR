@@ -255,12 +255,17 @@ namespace DinnVR
             return gpCur.Connected != 0 && gpActive;
         }
 
+        static readonly System.Reflection.PropertyInfo controllerMouseProp =
+            typeof(RInput).GetProperty("controllerMouseEnabledForOneFrame",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+
         public static bool UpdateGamepadCursor()
         {
             if (!useNativeGamepad) return false;
             PollGamepad();
             if (gpCur.Connected == 0 || !gpActive) return false;
-            if (RInput.controllerMouseEnabledForOneFrame)
+            bool enabled = controllerMouseProp != null && (bool)controllerMouseProp.GetValue(null, null);
+            if (enabled)
             {
                 float dt = Clock.active != null ? Clock.active.deltaTime : Time.unscaledDeltaTime;
                 float sx = (float)Resolution.screenW / Mathf.Max(1, Resolution.bufferW);
