@@ -74,10 +74,10 @@ namespace DinnVR
             examineBlitMaterial.mainTexture = source;
             examineBlitMaterial.SetPass(0);
             GL.Begin(GL.QUADS);
-            GL.TexCoord2(0f, 0f); GL.Vertex3(-1f, -1f, 0f);
-            GL.TexCoord2(1f, 0f); GL.Vertex3( 1f, -1f, 0f);
-            GL.TexCoord2(1f, 1f); GL.Vertex3( 1f,  1f, 0f);
-            GL.TexCoord2(0f, 1f); GL.Vertex3(-1f,  1f, 0f);
+            GL.TexCoord2(0f, 1f); GL.Vertex3(-1f, -1f, 0f);
+            GL.TexCoord2(1f, 1f); GL.Vertex3( 1f, -1f, 0f);
+            GL.TexCoord2(1f, 0f); GL.Vertex3( 1f,  1f, 0f);
+            GL.TexCoord2(0f, 0f); GL.Vertex3(-1f,  1f, 0f);
             GL.End();
             GL.PopMatrix();
             RenderTexture.active = prev;
